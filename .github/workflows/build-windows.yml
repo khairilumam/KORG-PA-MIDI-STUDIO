@@ -1,62 +1,46 @@
-
-name: Build KORG PA MIDI Studio Windows
+name: Build KORG PA DAW (.exe & Release)
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-    paths:
-      - '**'
-      - '.github/workflows/build-windows.yml'
-
-permissions:
-  contents: read
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
 
 jobs:
-  build:
+  build-windows-exe:
     runs-on: windows-latest
 
     steps:
-      - name: Download source code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Python
-        uses: actions/setup-python@v5
+      - name: Setup CMake & Ninja
+        uses: jwlawson/actions-setup-cmake@v2
         with:
-          python-version: '3.11'
+          cmake-version: "3.28.x"
 
-      - name: Install dependencies
+      - name: Configure CMake
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build Windows Executable (.exe)
+        run: cmake --build build --config Release
+
+      - name: Package Build Artifacts
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Get-ChildItem -Path build\Release -Filter *.exe -Recurse | Copy-Item -Destination dist\ -Force
+          Copy-Item -Path config\korg_pa_daw_setup.json -Destination dist\ -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist\* -DestinationPath KorgPaDawStudio-win64.zip -Force
 
-      - name: Build EXE
-        shell: pwsh
-        run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name KORG_PA_MIDI_Studio korg_pa_midi_studio.py
-
-      - name: Install Inno Setup
-        run: choco install innosetup --yes --no-progress
-
-      - name: Build Setup Installer
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force Output
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          & $iscc /OOutput installer.iss
-          if ($LASTEXITCODE -ne 0) {
-            throw "Installer build failed"
-          }
-
-      - name: Upload EXE and Setup
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KORG-PA-MIDI-Studio-Windows
-          path: |
-            dist/KORG_PA_MIDI_Studio.exe
-            Output/*.exe
-          if-no-files-found: error
-          retention-days: 30
+          name: KorgPaDawStudio-Windows-x64
+          path: KorgPaDawStudio-win64.zip
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: KorgPaDawStudio-win64.zip
