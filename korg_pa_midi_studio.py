@@ -1,19 +1,23 @@
 """
-KORG PA MIDI Studio v1.0 — Unified Development Build
+KORG PA MIDI Studio v2.2 — 64 Track Control Development Build
 All modules in one Windows desktop application:
 - MIDI Song / Piano Roll
-- Multi-track note editing
+- 64-track MIDI note editing
 - Marker Editor
 - Style Section Planner
 - STY Reader / Binary Inspector (read-only)
 - MIDI import/export
-- USB MIDI output device discovery and test note
+- Per-track REC / MUTE / SOLO controls
+- Per-track MIDI input/output device and channel routing
+- USB MIDI device discovery and test note
 
 Requires: Python 3.10+, mido, python-rtmidi
 Run: py korg_pa_midi_studio.py
 
 Important: Native KORG .STY decoding/writing is not yet implemented.
 The STY module currently inspects binary data and prepares analysis reports.
+The 64-track MIDI workspace is not the same as 64 simultaneous KORG Style tracks;
+native Style track/CV mapping still requires verified model-specific format research.
 """
 from __future__ import annotations
 import tkinter as tk
@@ -26,15 +30,17 @@ try:
 except ImportError:
     mido = None
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.2.0"
 PPQ = 480
 BAR_TICKS = PPQ * 4
-TRACKS = ["Drum", "Percussion", "Bass", "Acc1 Guitar", "Acc2 Strings",
-          "Acc3 Organ", "Acc4 Pad", "Acc5 Other", "Keyboard",
-          "Track 10", "Track 11", "Track 12", "Track 13", "Track 14", "Track 15", "Track 16"]
-COLORS = ["#ff5b62", "#f2a33a", "#42d878", "#3988ff", "#b05cff",
-          "#20c8d8", "#8de34c", "#d6b53b", "#e5e8ef", "#f078c8",
-          "#9bceff", "#ff986b", "#8ad5b5", "#c5a4ff", "#d5d86a", "#f2f2f2"]
+TRACKS = [
+    "Drum", "Percussion", "Bass", "Acc1 Guitar", "Acc2 Strings",
+    "Acc3 Organ", "Acc4 Pad", "Acc5 Other", "Keyboard"
+] + [f"Track {i}" for i in range(10, 65)]
+_BASE_COLORS = ["#ff5b62", "#f2a33a", "#42d878", "#3988ff", "#b05cff",
+                "#20c8d8", "#8de34c", "#d6b53b", "#e5e8ef", "#f078c8",
+                "#9bceff", "#ff986b", "#8ad5b5", "#c5a4ff", "#d5d86a", "#f2f2f2"]
+COLORS = [_BASE_COLORS[i % len(_BASE_COLORS)] for i in range(len(TRACKS))]
 
 class Note:
     def __init__(self, track, channel, pitch, velocity, start, length):
@@ -77,9 +83,19 @@ class KorgStudio(tk.Tk):
         self.play_tick = 0
         self.play_after_id = None
         self.play_port = None
+        self.play_ports = {}
         self.recording = False
         self.record_input = None
+        self.record_inputs = []
         self.record_active = {}
+        # Independent controls and MIDI routing for each Song/Piano Roll track.
+        self.track_settings = {
+            i: {"rec": False, "mute": False, "solo": False,
+                "in_device": "All MIDI Inputs", "in_channel": "All",
+                "out_device": "Default", "out_channel": str((i % 16) + 1),
+                "midi_thru": False}
+            for i in range(len(TRACKS))
+        }
         self.sty_path = None
         self.sty_data = b""
         self._show_splash()
@@ -138,16 +154,19 @@ class KorgStudio(tk.Tk):
         self.style_tab = ttk.Frame(self.tabs, padding=8)
         self.sty_tab = ttk.Frame(self.tabs, padding=8)
         self.midi_tab = ttk.Frame(self.tabs, padding=8)
+        self.track_tab = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(self.song_tab, text="Song / Piano Roll")
         self.tabs.add(self.marker_tab, text="Marker Editor")
         self.tabs.add(self.style_tab, text="Style Creator")
         self.tabs.add(self.sty_tab, text="STY Reader")
         self.tabs.add(self.midi_tab, text="USB MIDI")
+        self.tabs.add(self.track_tab, text="Track Control")
         self._build_song_tab()
         self._build_marker_tab()
         self._build_style_tab()
         self._build_sty_tab()
         self._build_midi_tab()
+        self._build_track_tab()
 
         self.status = tk.StringVar(value="Ready • Unified workspace loaded.")
         tk.Label(self, textvariable=self.status, bg="#202938", fg="#b7c8df",
@@ -177,7 +196,7 @@ class KorgStudio(tk.Tk):
         ttk.Button(transport,text="▶ Play",command=self.play).pack(side="left",padx=2)
         ttk.Button(transport,text="Ⅱ Pause",command=self.pause).pack(side="left",padx=2)
         ttk.Button(transport,text="■ Stop",command=self.stop).pack(side="left",padx=2)
-        ttk.Button(transport,text="● Record MIDI IN",command=self.toggle_record).pack(side="left",padx=2)
+        ttk.Button(transport,text="● Start Armed Track Recording",command=self.toggle_record).pack(side="left",padx=2)
         ttk.Label(transport,text="Velocity").pack(side="left",padx=(14,3))
         self.velocity_var=tk.IntVar(value=100)
         ttk.Spinbox(transport,from_=0,to=127,width=5,textvariable=self.velocity_var,command=self.apply_velocity).pack(side="left")
@@ -238,16 +257,18 @@ class KorgStudio(tk.Tk):
         if not mido:
             messagebox.showerror("MIDI Playback","Install mido and python-rtmidi to play through a MIDI output.");return
         try:
-            if self.port_var.get(): self.play_port=mido.open_output(self.port_var.get())
-            else:
-                ports=mido.get_output_names()
-                if ports:self.play_port=mido.open_output(ports[0])
-                else:raise RuntimeError("No MIDI output port found. Connect the KORG keyboard first.")
+            names={self._output_name_for_track(n.track) for n in self.notes if self._track_is_audible(n.track)}
+            names.discard(None)
+            if not names: raise RuntimeError("No MIDI output is assigned to audible tracks.")
+            self.play_ports={name:mido.open_output(name) for name in names}
         except Exception as e:
-            messagebox.showerror("MIDI Playback",str(e));return
+            for port in self.play_ports.values():
+                try: port.close()
+                except Exception: pass
+            self.play_ports={}; messagebox.showerror("MIDI Playback",str(e));return
         self.playing=True;self.paused=False
         if self.play_tick==0:self.play_tick=min((n.start for n in self.notes),default=0)
-        self._play_step();self.status.set("MIDI playback running through selected MIDI OUT.")
+        self._play_step();self.status.set("MIDI playback running with per-track MUTE/SOLO and routing.")
 
     def _play_step(self):
         if not self.playing:return
@@ -256,10 +277,14 @@ class KorgStudio(tk.Tk):
             old_tick=self.play_tick;new_tick=old_tick+max(1,int(PPQ*bpm/60/20))
             try:
                 for n in self.notes:
-                    if n.track==self.current_track.get() and old_tick < n.start <= new_tick:
-                        self.play_port.send(mido.Message("note_on",channel=n.channel%16,note=n.pitch,velocity=max(1,n.velocity)))
-                    if n.track==self.current_track.get() and old_tick < n.start+n.length <= new_tick:
-                        self.play_port.send(mido.Message("note_off",channel=n.channel%16,note=n.pitch,velocity=0))
+                    if not self._track_is_audible(n.track): continue
+                    name=self._output_name_for_track(n.track); port=self.play_ports.get(name)
+                    if port is None: continue
+                    channel=max(0,min(15,int(self.track_settings[n.track]["out_channel"])-1))
+                    if old_tick < n.start <= new_tick:
+                        port.send(mido.Message("note_on",channel=channel,note=n.pitch,velocity=max(1,n.velocity)))
+                    if old_tick < n.start+n.length <= new_tick:
+                        port.send(mido.Message("note_off",channel=channel,note=n.pitch,velocity=0))
             except Exception as e:
                 self.status.set(f"MIDI output error: {e}");self.stop();return
             self.play_tick=new_tick
@@ -277,40 +302,74 @@ class KorgStudio(tk.Tk):
             try:self.after_cancel(self.play_after_id)
             except Exception:pass
             self.play_after_id=None
-        if self.play_port:
+        for port in list(self.play_ports.values()):
             try:
-                for ch in range(16):self.play_port.send(mido.Message("control_change",channel=ch,control=123,value=0))
-                self.play_port.close()
+                for ch in range(16):port.send(mido.Message("control_change",channel=ch,control=123,value=0))
+                port.close()
             except Exception:pass
-            self.play_port=None
+        self.play_ports={}; self.play_port=None
         self.draw_roll();self.status.set("Playback stopped.")
 
     def toggle_record(self):
         if self.recording:
             self.recording=False
-            try:self.record_input.close()
-            except Exception:pass
-            self.record_input=None;self.status.set("MIDI IN recording stopped.");return
+            for port in self.record_inputs:
+                try: port.close()
+                except Exception: pass
+            self.record_inputs=[]; self.record_input=None
+            self.status.set("MIDI IN recording stopped.");return
         if not mido:
             messagebox.showerror("MIDI IN","Install mido and python-rtmidi first.");return
+        armed=[i for i,st in self.track_settings.items() if st["rec"]]
+        if not armed:
+            messagebox.showwarning("MIDI IN","Arm at least one track using its REC control first.");return
         try:
-            ports=mido.get_input_names()
-            if not ports:raise RuntimeError("No MIDI input device found. Connect KORG USB MIDI first.")
-            self.record_active={};self.recording=True
-            self.record_input=mido.open_input(ports[0],callback=self._record_message)
-            self.status.set(f"Recording MIDI IN from {ports[0]}")
-        except Exception as e:self.recording=False;messagebox.showerror("MIDI IN",str(e))
+            available=mido.get_input_names()
+            wanted=set()
+            for i in armed:
+                dev=self.track_settings[i]["in_device"]
+                if dev=="All MIDI Inputs": wanted.update(available)
+                elif dev in available: wanted.add(dev)
+            if not wanted: raise RuntimeError("No selected MIDI input device is available.")
+            self.record_active={}; self.recording=True
+            for name in wanted:
+                port=mido.open_input(name,callback=lambda msg,device=name:self._record_message(msg,device))
+                self.record_inputs.append(port)
+            self.record_input=self.record_inputs[0] if self.record_inputs else None
+            self.status.set(f"Recording MIDI IN to {len(armed)} armed track(s).")
+        except Exception as e:
+            self.recording=False
+            for port in self.record_inputs:
+                try:port.close()
+                except Exception:pass
+            self.record_inputs=[]; messagebox.showerror("MIDI IN",str(e))
 
-    def _record_message(self,msg):
+    def _record_message(self,msg,device_name=None):
+        if not self.recording:return
         now=int(time.monotonic()*PPQ*max(30,int(self.tempo.get()))/60)
-        key=(getattr(msg,"channel",0),getattr(msg,"note",0))
-        if msg.type=="note_on" and msg.velocity>0:self.record_active[key]=(now,msg.velocity)
-        elif msg.type in ("note_off","note_on") and key in self.record_active:
-            st,v=self.record_active.pop(key);n=Note(self.current_track.get(),key[0],key[1],v,max(0,st),max(60,now-st))
-            self.after(0,lambda:self._append_recorded_note(n))
+        channel=getattr(msg,"channel",0); note_num=getattr(msg,"note",0)
+        for idx,st in self.track_settings.items():
+            if not st["rec"]: continue
+            if st["in_device"] not in ("All MIDI Inputs",device_name): continue
+            if st["in_channel"]!="All" and int(st["in_channel"])-1!=channel: continue
+            key=(idx,channel,note_num)
+            if msg.type=="note_on" and msg.velocity>0:
+                self.record_active[key]=(now,msg.velocity)
+            elif msg.type in ("note_off","note_on") and key in self.record_active:
+                start,velocity=self.record_active.pop(key)
+                n=Note(idx,channel,note_num,velocity,max(0,start),max(60,now-start))
+                self.after(0,lambda note=n:self._append_recorded_note(note))
+            if st["midi_thru"] and self._track_is_audible(idx) and msg.type in ("note_on","note_off"):
+                try:
+                    outname=self._output_name_for_track(idx)
+                    if outname:
+                        with mido.open_output(outname) as out:
+                            out.send(msg.copy(channel=max(0,min(15,int(st["out_channel"])-1))))
+                except Exception: pass
 
     def _append_recorded_note(self,n):
         self.notes.append(n);self.draw_roll()
+
     def _build_marker_tab(self):
         row = ttk.Frame(self.marker_tab); row.pack(fill="x", pady=8)
         self.marker_name = tk.StringVar(value="New Marker")
@@ -384,6 +443,117 @@ class KorgStudio(tk.Tk):
         ttk.Label(self.midi_tab,text="Select the KORG USB-MIDI output port that sends to the keyboard MIDI IN. "
                   "Install the official KORG USB-MIDI driver if the device is not listed.",
                   wraplength=900).pack(anchor="w",pady=12)
+
+    def _build_track_tab(self):
+        """64-track control matrix. Double-click REC/MUTE/SOLO cells to toggle."""
+        ttk.Label(self.track_tab, text="64-Track Control & MIDI Routing",
+                  font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(0, 6))
+        ttk.Label(self.track_tab, text="Double-click REC, MUTE, or SOLO to toggle. Select a row to edit its MIDI routing.",
+                  foreground="#9eb1cc").pack(anchor="w", pady=(0, 8))
+        wrap = ttk.Frame(self.track_tab); wrap.pack(fill="both", expand=True)
+        cols = ("rec", "mute", "solo", "in_ch", "out_ch", "in_dev", "out_dev")
+        self.track_tree = ttk.Treeview(wrap, columns=cols, show="tree headings", height=18)
+        self.track_tree.heading("#0", text="Track")
+        headings = {"rec":"REC", "mute":"MUTE", "solo":"SOLO", "in_ch":"IN CH",
+                    "out_ch":"OUT CH", "in_dev":"MIDI INPUT", "out_dev":"MIDI OUTPUT"}
+        widths = {"rec":55,"mute":60,"solo":60,"in_ch":65,"out_ch":70,"in_dev":210,"out_dev":210}
+        for c in cols:
+            self.track_tree.heading(c, text=headings[c]); self.track_tree.column(c, width=widths[c], anchor="center")
+        self.track_tree.column("#0", width=180)
+        ybar=ttk.Scrollbar(wrap,orient="vertical",command=self.track_tree.yview)
+        xbar=ttk.Scrollbar(wrap,orient="horizontal",command=self.track_tree.xview)
+        self.track_tree.configure(yscrollcommand=ybar.set,xscrollcommand=xbar.set)
+        self.track_tree.grid(row=0,column=0,sticky="nsew"); ybar.grid(row=0,column=1,sticky="ns"); xbar.grid(row=1,column=0,sticky="ew")
+        wrap.rowconfigure(0,weight=1); wrap.columnconfigure(0,weight=1)
+        self.track_tree.bind("<Double-1>", self._track_tree_click)
+        self.track_tree.bind("<<TreeviewSelect>>", self._track_tree_select)
+        panel=ttk.LabelFrame(self.track_tab,text="Selected Track Routing",padding=10); panel.pack(fill="x",pady=(8,0))
+        self.route_track_label=tk.StringVar(value="Track 1")
+        ttk.Label(panel,textvariable=self.route_track_label,font=("Segoe UI",10,"bold")).grid(row=0,column=0,columnspan=4,sticky="w",pady=(0,6))
+        self.route_in_device=tk.StringVar(value="All MIDI Inputs")
+        self.route_in_channel=tk.StringVar(value="All")
+        self.route_out_device=tk.StringVar(value="Default")
+        self.route_out_channel=tk.StringVar(value="1")
+        self.route_thru=tk.BooleanVar(value=False)
+        ttk.Label(panel,text="Input Device").grid(row=1,column=0,sticky="w")
+        self.route_in_device_combo=ttk.Combobox(panel,textvariable=self.route_in_device,state="readonly",width=34)
+        self.route_in_device_combo.grid(row=1,column=1,sticky="ew",padx=5,pady=3)
+        ttk.Label(panel,text="Input Channel").grid(row=1,column=2,sticky="w",padx=(10,0))
+        ttk.Combobox(panel,textvariable=self.route_in_channel,state="readonly",width=10,
+                     values=["All"]+[str(i) for i in range(1,17)]).grid(row=1,column=3,sticky="w",padx=5)
+        ttk.Label(panel,text="Output Device").grid(row=2,column=0,sticky="w")
+        self.route_out_device_combo=ttk.Combobox(panel,textvariable=self.route_out_device,state="readonly",width=34)
+        self.route_out_device_combo.grid(row=2,column=1,sticky="ew",padx=5,pady=3)
+        ttk.Label(panel,text="Output Channel").grid(row=2,column=2,sticky="w",padx=(10,0))
+        ttk.Combobox(panel,textvariable=self.route_out_channel,state="readonly",width=10,
+                     values=[str(i) for i in range(1,17)]).grid(row=2,column=3,sticky="w",padx=5)
+        ttk.Checkbutton(panel,text="MIDI Thru (input → output)",variable=self.route_thru).grid(row=3,column=0,columnspan=2,sticky="w",pady=4)
+        ttk.Button(panel,text="Apply Routing to Track",command=self.apply_track_routing).grid(row=3,column=2,columnspan=2,sticky="e",padx=5)
+        panel.columnconfigure(1,weight=1)
+        self.refresh_track_tree()
+
+    def refresh_track_tree(self):
+        if not hasattr(self,"track_tree"): return
+        for item in self.track_tree.get_children(): self.track_tree.delete(item)
+        for i,name in enumerate(TRACKS):
+            st=self.track_settings[i]
+            self.track_tree.insert("","end",iid=str(i),text=name,values=(
+                "●" if st["rec"] else "○", "ON" if st["mute"] else "—",
+                "ON" if st["solo"] else "—", st["in_channel"], st["out_channel"],
+                st["in_device"], st["out_device"]))
+        if not self.track_tree.selection(): self.track_tree.selection_set(str(self.current_track.get()))
+
+    def _track_tree_click(self,event):
+        item=self.track_tree.identify_row(event.y); col=self.track_tree.identify_column(event.x)
+        if not item: return
+        self.track_tree.selection_set(item); idx=int(item); st=self.track_settings[idx]
+        if col=="#1": st["rec"]=not st["rec"]
+        elif col=="#2": st["mute"]=not st["mute"]
+        elif col=="#3": st["solo"]=not st["solo"]
+        else: return
+        self.refresh_track_tree()
+
+    def _track_tree_select(self,_=None):
+        sel=self.track_tree.selection()
+        if not sel:return
+        idx=int(sel[0]); self.route_track_label.set(TRACKS[idx])
+        st=self.track_settings[idx]
+        self.route_in_device.set(st["in_device"]); self.route_in_channel.set(st["in_channel"])
+        self.route_out_device.set(st["out_device"]); self.route_out_channel.set(st["out_channel"])
+        self.route_thru.set(st["midi_thru"])
+
+    def apply_track_routing(self):
+        sel=self.track_tree.selection()
+        if not sel:return
+        idx=int(sel[0]); st=self.track_settings[idx]
+        st.update(in_device=self.route_in_device.get(),in_channel=self.route_in_channel.get(),
+                  out_device=self.route_out_device.get(),out_channel=self.route_out_channel.get(),
+                  midi_thru=bool(self.route_thru.get()))
+        self.refresh_track_tree(); self.status.set(f"MIDI routing updated: {TRACKS[idx]}.")
+
+    def _track_is_audible(self,track_index):
+        st=self.track_settings[track_index]
+        if st["mute"]: return False
+        soloed={i for i,v in self.track_settings.items() if v["solo"]}
+        return not soloed or track_index in soloed
+
+    def _silence_track(self,track_index):
+        if not self.playing or not mido:return
+        name=self._output_name_for_track(track_index); port=self.play_ports.get(name)
+        if port is None:return
+        channel=max(0,min(15,int(self.track_settings[track_index]["out_channel"])-1))
+        try:
+            for note in self.notes:
+                if note.track==track_index and note.start<=self.play_tick<note.start+note.length:
+                    port.send(mido.Message("note_off",channel=channel,note=note.pitch,velocity=0))
+        except Exception: pass
+
+    def _output_name_for_track(self,track_index):
+        chosen=self.track_settings[track_index]["out_device"]
+        if chosen!="Default": return chosen
+        if getattr(self,"port_var",None) and self.port_var.get(): return self.port_var.get()
+        ports=mido.get_output_names() if mido else []
+        return ports[0] if ports else None
 
     # ---------- Piano Roll ----------
     def on_track_change(self, _=None):
@@ -642,8 +812,9 @@ class KorgStudio(tk.Tk):
             tr=mido.MidiTrack();mid.tracks.append(tr);ev=[]
             for note in self.notes:
                 if note.track==ti:
-                    ev.append((note.start,1,mido.Message("note_on",channel=note.channel%16,note=note.pitch,velocity=note.velocity)))
-                    ev.append((note.start+note.length,0,mido.Message("note_off",channel=note.channel%16,note=note.pitch,velocity=0)))
+                    out_ch=max(0,min(15,int(self.track_settings[ti]["out_channel"])-1))
+                    ev.append((note.start,1,mido.Message("note_on",channel=out_ch,note=note.pitch,velocity=note.velocity)))
+                    ev.append((note.start+note.length,0,mido.Message("note_off",channel=out_ch,note=note.pitch,velocity=0)))
             ev.sort(key=lambda x:(x[0],x[1]));last=0
             for tick,_,msg in ev:msg.time=tick-last;tr.append(msg);last=tick
             tr.append(mido.MetaMessage("end_of_track",time=0))
@@ -683,9 +854,12 @@ class KorgStudio(tk.Tk):
             self.status.set("Install MIDI dependencies to enable USB MIDI.")
             return
         try:
-            ports=mido.get_output_names();self.port_combo["values"]=ports
+            ports=mido.get_output_names(); inputs=mido.get_input_names(); self.port_combo["values"]=ports
             if ports and self.port_var.get() not in ports:self.port_var.set(ports[0])
-            self.status.set(f"Detected {len(ports)} MIDI output port(s).")
+            if hasattr(self,"route_in_device_combo"):
+                self.route_in_device_combo["values"]=["All MIDI Inputs"]+inputs
+                self.route_out_device_combo["values"]=["Default"]+ports
+            self.status.set(f"Detected {len(ports)} MIDI output and {len(inputs)} MIDI input port(s).")
         except Exception as e:self.status.set(f"MIDI port scan error: {e}")
 
     def send_test_note(self):
