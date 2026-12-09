@@ -1,20 +1,504 @@
 {
-  "application": "KORG PA MIDI Studio",
+  "application": "KORG PA Series DAW Studio",
   "version": "1.0.0",
-  "release_type": "Unified development build",
-  "modules": [
-    "MIDI Song/Piano Roll",
-    "Marker Editor",
-    "Style Section Planner",
-    "STY Reader/Binary Inspector",
-    "MIDI Import/Export",
-    "USB MIDI Output"
+  "architectureRules": {
+    "strictModeIsolation": true,
+    "allowDirect64TrackToHardware": false,
+    "styleModeFixedChannelRange": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "midiSongModeTrackCount": 16,
+    "dawExtendedMaxInternalTracks": 64
+  },
+  "supportedModels": [
+    {
+      "model": "Pa300",
+      "supportedOS": [
+        "1.0.0"
+      ],
+      "fileFormat": "PA_LEGACY_STY",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    },
+    {
+      "model": "Pa600",
+      "supportedOS": [
+        "1.20",
+        "2.0.0"
+      ],
+      "fileFormat": "PA_LEGACY_STY",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    },
+    {
+      "model": "Pa700",
+      "supportedOS": [
+        "1.5.1"
+      ],
+      "fileFormat": "PA4X_STY",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    },
+    {
+      "model": "Pa900",
+      "supportedOS": [
+        "1.20"
+      ],
+      "fileFormat": "PA_LEGACY_STY",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    },
+    {
+      "model": "Pa1000",
+      "supportedOS": [
+        "1.5.1"
+      ],
+      "fileFormat": "PA4X_STY",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    },
+    {
+      "model": "Pa4X",
+      "supportedOS": [
+        "3.1.0"
+      ],
+      "fileFormat": "PA4X_STY",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    },
+    {
+      "model": "Pa5X",
+      "supportedOS": [
+        "1.3.1",
+        "1.4.0"
+      ],
+      "fileFormat": "PA5X_KST",
+      "maxChordVariations": 6,
+      "styleElements": [
+        "I1",
+        "I2",
+        "I3",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "BRK",
+        "E1",
+        "E2",
+        "E3"
+      ]
+    }
   ],
-  "next_milestones": [
-    "Native KORG STY decoder",
-    "CV/NTT/RTR parsing",
-    "Native STY writer",
-    "Realtime synchronized multi-track playback",
-    "Installer and in-app updater"
-  ]
+  "styleModeSetup": {
+    "mode": "STYLE_MODE",
+    "totalTracks": 8,
+    "tracks": [
+      {
+        "midiChannel": 9,
+        "role": "DRUM",
+        "label": "Track 9 - Drum",
+        "ntr": "ROOT_FIXED",
+        "ntt": "FIXED",
+        "bankMsb": 120,
+        "bankLsb": 0,
+        "pc": 0
+      },
+      {
+        "midiChannel": 10,
+        "role": "PERCUSSION",
+        "label": "Track 10 - Percussion",
+        "ntr": "ROOT_FIXED",
+        "ntt": "FIXED",
+        "bankMsb": 120,
+        "bankLsb": 0,
+        "pc": 48
+      },
+      {
+        "midiChannel": 11,
+        "role": "BASS",
+        "label": "Track 11 - Bass",
+        "ntr": "ROOT_TRANS",
+        "ntt": "I_FIFTH",
+        "bankMsb": 121,
+        "bankLsb": 2,
+        "pc": 33
+      },
+      {
+        "midiChannel": 12,
+        "role": "ACC1",
+        "label": "Track 12 - Acc 1",
+        "ntr": "ROOT_TRANS",
+        "ntt": "PARALLEL",
+        "bankMsb": 121,
+        "bankLsb": 1,
+        "pc": 0
+      },
+      {
+        "midiChannel": 13,
+        "role": "ACC2",
+        "label": "Track 13 - Acc 2",
+        "ntr": "ROOT_TRANS",
+        "ntt": "PARALLEL",
+        "bankMsb": 121,
+        "bankLsb": 4,
+        "pc": 25
+      },
+      {
+        "midiChannel": 14,
+        "role": "ACC3",
+        "label": "Track 14 - Acc 3",
+        "ntr": "ROOT_TRANS",
+        "ntt": "PARALLEL",
+        "bankMsb": 121,
+        "bankLsb": 3,
+        "pc": 48
+      },
+      {
+        "midiChannel": 15,
+        "role": "ACC4",
+        "label": "Track 15 - Acc 4",
+        "ntr": "ROOT_TRANS",
+        "ntt": "PARALLEL",
+        "bankMsb": 121,
+        "bankLsb": 1,
+        "pc": 89
+      },
+      {
+        "midiChannel": 16,
+        "role": "ACC5",
+        "label": "Track 16 - Acc 5",
+        "ntr": "ROOT_TRANS",
+        "ntt": "MELODY",
+        "bankMsb": 121,
+        "bankLsb": 2,
+        "pc": 61
+      }
+    ],
+    "autoStyleMarkerRules": {
+      "INTRO_1": "I1",
+      "INTRO_2": "I2",
+      "INTRO_3": "I3",
+      "VARIATION_1": "V1",
+      "VARIATION_2": "V2",
+      "VARIATION_3": "V3",
+      "VARIATION_4": "V4",
+      "FILL_1": "F1",
+      "FILL_2": "F2",
+      "FILL_3": "F3",
+      "FILL_4": "F4",
+      "BREAK": "BRK",
+      "ENDING_1": "E1",
+      "ENDING_2": "E2",
+      "ENDING_3": "E3"
+    }
+  },
+  "midiSongModeSetup": {
+    "mode": "MIDI_SONG_MODE",
+    "totalTracks": 16,
+    "defaultOutputPort": "KORG_PA_USB_MIDI_OUT_1",
+    "tracks": [
+      {
+        "trackIndex": 1,
+        "label": "Song Track 1",
+        "midiChannel": 1,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 2,
+        "label": "Song Track 2",
+        "midiChannel": 2,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 3,
+        "label": "Song Track 3",
+        "midiChannel": 3,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 4,
+        "label": "Song Track 4",
+        "midiChannel": 4,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 5,
+        "label": "Song Track 5",
+        "midiChannel": 5,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 6,
+        "label": "Song Track 6",
+        "midiChannel": 6,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 7,
+        "label": "Song Track 7",
+        "midiChannel": 7,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 8,
+        "label": "Song Track 8",
+        "midiChannel": 8,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 9,
+        "label": "Song Track 9",
+        "midiChannel": 9,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 10,
+        "label": "Song Track 10",
+        "midiChannel": 10,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 120,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 11,
+        "label": "Song Track 11",
+        "midiChannel": 11,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 12,
+        "label": "Song Track 12",
+        "midiChannel": 12,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 13,
+        "label": "Song Track 13",
+        "midiChannel": 13,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 14,
+        "label": "Song Track 14",
+        "midiChannel": 14,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 15,
+        "label": "Song Track 15",
+        "midiChannel": 15,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      },
+      {
+        "trackIndex": 16,
+        "label": "Song Track 16",
+        "midiChannel": 16,
+        "outputPort": "KORG_PA_USB_MIDI_OUT_1",
+        "bankMsb": 121,
+        "bankLsb": 0,
+        "pc": 0,
+        "volume": 100,
+        "pan": 64
+      }
+    ],
+    "autoSongMarkerRules": {
+      "INTRO": "INT",
+      "VERSE": "VRS",
+      "PRECHORUS": "PRC",
+      "CHORUS": "CHR",
+      "BRIDGE": "BRG",
+      "FILL": "FIL",
+      "OUTRO": "END"
+    }
+  },
+  "dawExtendedModeSetup": {
+    "mode": "DAW_EXTENDED_MODE",
+    "maxInternalTracks": 64,
+    "hardwareDirectPlaybackBlocked": true,
+    "routingTargets": [
+      "MIDI_SONG_16",
+      "STYLE_8",
+      "INTERNAL_ONLY"
+    ]
+  }
 }
