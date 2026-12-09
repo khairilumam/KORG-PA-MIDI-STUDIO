@@ -1,0 +1,15 @@
+KORG PA MIDI Studio — Changelog
+
+v1.0.0 — Unified development build
+- Combined Piano Roll / MIDI Song tools and marker editor.
+- Combined Style Section Planner.
+- Integrated read-only .STY binary inspector, hex viewer, printable strings and signature scan.
+- Integrated MIDI file import/export.
+- Integrated USB MIDI output port discovery, test note and All Notes Off.
+- Single application entry point and shared workspace.
+
+Known limitations:
+- .STY reader is currently a binary inspector, not a complete proprietary KORG Style decoder.
+- Native .STY write/save is not implemented.
+- Style Planner stores patterns and section metadata in JSON, not native KORG format.
+- USB MIDI currently supports device discovery and test note; synchronized full-song realtime playback is a future milestone.

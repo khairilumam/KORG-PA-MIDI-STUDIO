@@ -1,0 +1,20 @@
+{
+  "application": "KORG PA MIDI Studio",
+  "version": "1.0.0",
+  "release_type": "Unified development build",
+  "modules": [
+    "MIDI Song/Piano Roll",
+    "Marker Editor",
+    "Style Section Planner",
+    "STY Reader/Binary Inspector",
+    "MIDI Import/Export",
+    "USB MIDI Output"
+  ],
+  "next_milestones": [
+    "Native KORG STY decoder",
+    "CV/NTT/RTR parsing",
+    "Native STY writer",
+    "Realtime synchronized multi-track playback",
+    "Installer and in-app updater"
+  ]
+}
