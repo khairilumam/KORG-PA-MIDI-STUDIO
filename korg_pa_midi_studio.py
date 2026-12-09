@@ -1,5 +1,5 @@
 """
-KORG PA MIDI Studio v2.2 — 64 Track Control Development Build
+KORG PA MIDI Studio v2.2.1 — Piano Roll Professional Update
 All modules in one Windows desktop application:
 - MIDI Song / Piano Roll
 - 64-track MIDI note editing
@@ -9,6 +9,8 @@ All modules in one Windows desktop application:
 - MIDI import/export
 - Per-track REC / MUTE / SOLO controls
 - Per-track MIDI input/output device and channel routing
+- Piano Roll: extended snap grid, copy/paste, duplicate, transpose, humanize
+- Multi-note selection and Piano Roll keyboard shortcuts
 - USB MIDI device discovery and test note
 
 Requires: Python 3.10+, mido, python-rtmidi
@@ -23,14 +25,14 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
-import json, time
+import json, time, random, copy
 
 try:
     import mido
 except ImportError:
     mido = None
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 PPQ = 480
 BAR_TICKS = PPQ * 4
 TRACKS = [
@@ -57,7 +59,7 @@ class StyleElement:
         self.notes = []
 
 STYLE_NAMES = ["Intro 1", "Intro 2", "Intro 3", "Variation 1", "Variation 2",
-               "Variation 3", "Variation 4", "Fill In 1", "Fill In 2", "Fill In 3",
+               "Variation 3", "Variation 4", "Fill In 1", "Fill In 2", "Fill In 3", "Fill In 4",
                "Break", "Ending 1", "Ending 2", "Ending 3"]
 
 class KorgStudio(tk.Tk):
@@ -76,6 +78,7 @@ class KorgStudio(tk.Tk):
         self.time_signature = tk.StringVar(value="4/4")
         self._drag = None
         self.selected_notes = set()
+        self.note_clipboard = []
         self.zoom_x = 1.0
         self.zoom_y = 1.0
         self.playing = False
@@ -104,6 +107,7 @@ class KorgStudio(tk.Tk):
         self.refresh_markers()
         self.refresh_style_elements()
         self.refresh_midi_ports()
+        self._bind_piano_shortcuts()
 
     def _show_splash(self):
         splash = tk.Toplevel(self)
@@ -179,11 +183,17 @@ class KorgStudio(tk.Tk):
         self.track_combo.current(0); self.track_combo.pack(side="left", padx=5)
         self.track_combo.bind("<<ComboboxSelected>>", self.on_track_change)
         ttk.Label(row, text="Snap").pack(side="left", padx=(8,3))
-        self.snap_combo = ttk.Combobox(row, state="readonly", width=6, values=["1/4","1/8","1/16","1/32"])
-        self.snap_combo.current(2); self.snap_combo.pack(side="left")
+        self.snap_combo = ttk.Combobox(row, state="readonly", width=8, values=["1/1","1/2","1/4","1/8","1/16","1/32","1/64","1/128","1/8T","1/16T","1/32T","1/8D","1/16D","1/32D"])
+        self.snap_combo.current(4); self.snap_combo.pack(side="left")
         self.snap_combo.bind("<<ComboboxSelected>>", self.on_snap_change)
         ttk.Button(row, text="Quantize", command=self.quantize_track).pack(side="left", padx=5)
         ttk.Button(row, text="Glue", command=self.glue_notes).pack(side="left", padx=3)
+        ttk.Button(row, text="Copy", command=self.copy_notes).pack(side="left", padx=2)
+        ttk.Button(row, text="Paste", command=self.paste_notes).pack(side="left", padx=2)
+        ttk.Button(row, text="Duplicate", command=self.duplicate_notes).pack(side="left", padx=2)
+        ttk.Button(row, text="− Semitone", command=lambda:self.transpose_notes(-1)).pack(side="left", padx=2)
+        ttk.Button(row, text="+ Semitone", command=lambda:self.transpose_notes(1)).pack(side="left", padx=2)
+        ttk.Button(row, text="Humanize", command=self.humanize_notes).pack(side="left", padx=2)
         ttk.Button(row, text="Block Select", command=lambda:self.set_tool("select")).pack(side="left", padx=3)
         ttk.Button(row, text="Draw", command=lambda:self.set_tool("draw")).pack(side="left", padx=3)
         ttk.Button(row, text="−", width=3, command=lambda:self.change_zoom(0.8)).pack(side="left", padx=(10,1))
@@ -223,6 +233,82 @@ class KorgStudio(tk.Tk):
 
     def set_tool(self, mode):
         self.tool_mode=mode; self.status.set(f"Piano Roll tool: {mode}")
+
+    def _bind_piano_shortcuts(self):
+        # Scope editing shortcuts to the Piano Roll canvas so text fields and spinboxes
+        # retain their normal keyboard behavior.
+        self.roll.bind("<Control-c>", lambda e:self.copy_notes())
+        self.roll.bind("<Control-v>", lambda e:self.paste_notes())
+        self.roll.bind("<Control-d>", lambda e:self.duplicate_notes())
+        self.roll.bind("<Control-a>", lambda e:self.select_all_notes())
+        self.roll.bind("<Delete>", lambda e:self.delete_selected_notes())
+        self.roll.bind("<Control-Up>", lambda e:self.transpose_notes(1))
+        self.roll.bind("<Control-Down>", lambda e:self.transpose_notes(-1))
+
+    def _editable_notes(self):
+        if self.selected_notes:
+            return [n for n in self.notes if n in self.selected_notes]
+        return [n for n in self.notes if n.track == self.current_track.get()]
+
+    def select_all_notes(self):
+        self.selected_notes={n for n in self.notes if n.track==self.current_track.get()}
+        self.draw_roll(); self.status.set(f"Selected {len(self.selected_notes)} notes.")
+
+    def delete_selected_notes(self):
+        # Delete is selection-only; never erase an entire track because nothing is selected.
+        targets=[n for n in self.notes if n in self.selected_notes]
+        if not targets:return
+        for n in targets:
+            if n in self.notes:self.notes.remove(n)
+        self.selected_notes.clear();self.draw_roll();self.status.set(f"Deleted {len(targets)} notes.")
+
+    def copy_notes(self):
+        targets=self._editable_notes()
+        if not targets:return
+        origin=min(n.start for n in targets)
+        self.note_clipboard=[{"track":n.track,"channel":n.channel,"pitch":n.pitch,"velocity":n.velocity,
+                              "start":n.start-origin,"length":n.length} for n in targets]
+        self.status.set(f"Copied {len(self.note_clipboard)} note(s). Paste starts at the next bar.")
+
+    def paste_notes(self):
+        if not self.note_clipboard:return
+        current=self._editable_notes()
+        end=max((n.start+n.length for n in current),default=0)
+        # Paste at the next bar boundary, retaining relative phrase timing.
+        base=((end+BAR_TICKS-1)//BAR_TICKS)*BAR_TICKS if current else 0
+        created=[]
+        for d in self.note_clipboard:
+            n=Note(self.current_track.get(),d["channel"],d["pitch"],d["velocity"],base+d["start"],d["length"])
+            created.append(n);self.notes.append(n)
+        self.selected_notes=set(created);self.draw_roll()
+        self.status.set(f"Pasted {len(created)} note(s) at bar {base//BAR_TICKS+1}.")
+
+    def duplicate_notes(self):
+        targets=self._editable_notes()
+        if not targets:return
+        start=min(n.start for n in targets);end=max(n.start+n.length for n in targets)
+        offset=max(BAR_TICKS,end-start)
+        created=[]
+        for n in targets:
+            dup=Note(n.track,n.channel,n.pitch,n.velocity,n.start+offset,n.length)
+            self.notes.append(dup);created.append(dup)
+        self.selected_notes=set(created);self.draw_roll()
+        self.status.set(f"Duplicated {len(created)} note(s).")
+
+    def transpose_notes(self,semitones):
+        targets=self._editable_notes()
+        if not targets:return
+        for n in targets:n.pitch=max(24,min(108,n.pitch+int(semitones)))
+        self.draw_roll();self.status.set(f"Transposed {len(targets)} note(s) by {semitones:+d} semitone(s).")
+
+    def humanize_notes(self):
+        targets=self._editable_notes()
+        if len(targets)<2:
+            self.status.set("Select at least two notes to humanize.");return
+        for n in targets:
+            n.start=max(0,n.start+random.randint(-12,12))
+            n.velocity=max(1,min(127,n.velocity+random.randint(-5,5)))
+        self.draw_roll();self.status.set(f"Humanized timing and velocity of {len(targets)} notes.")
 
     def change_zoom(self, factor):
         self.zoom_x=max(.4,min(3.0,self.zoom_x*factor));self.zoom_y=max(.6,min(2.0,self.zoom_y*factor))
@@ -560,7 +646,10 @@ class KorgStudio(tk.Tk):
         self.current_track.set(self.track_combo.current()); self.draw_roll()
 
     def on_snap_change(self, _=None):
-        self.snap.set({"1/4":480,"1/8":240,"1/16":120,"1/32":60}[self.snap_combo.get()])
+        grid={"1/1":1920,"1/2":960,"1/4":480,"1/8":240,"1/16":120,"1/32":60,
+              "1/64":30,"1/128":15,"1/8T":160,"1/16T":80,"1/32T":40,
+              "1/8D":360,"1/16D":180,"1/32D":90}
+        self.snap.set(grid.get(self.snap_combo.get(),120))
 
     def pitch_y(self,p): return int((535-(p-36)*8)*self.zoom_y)
     def tick_x(self,t): return int(78+t/120*22*self.zoom_x)
@@ -603,8 +692,13 @@ class KorgStudio(tk.Tk):
         return None
 
     def roll_click(self,e):
+        self.roll.focus_set()
         x=self.roll.canvasx(e.x);y=self.roll.canvasy(e.y);n=self.hit_note(e.x,e.y)
         if self.tool_mode=="select":
+            if n and (e.state & 0x0004):
+                if n in self.selected_notes:self.selected_notes.remove(n)
+                else:self.selected_notes.add(n)
+                self.draw_roll();return
             self._drag={"mode":"select","x":x,"y":y};self.selected_notes=set();return
         if n:
             self.selected_notes={n};self.velocity_var.set(n.velocity);self.length_var.set(n.length)
@@ -639,7 +733,8 @@ class KorgStudio(tk.Tk):
 
     def roll_delete(self,e):
         n=self.hit_note(e.x,e.y)
-        if n in self.notes:self.notes.remove(n);self.selected_notes.discard(n);self.draw_roll()
+        if n in self.notes:
+            self.notes.remove(n);self.selected_notes.discard(n);self.draw_roll()
 
     def quantize_track(self):
         q=max(1,self.snap.get())
