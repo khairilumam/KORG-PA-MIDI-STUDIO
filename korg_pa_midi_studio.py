@@ -249,7 +249,7 @@ class KorgStudio(tk.Tk):
                 c.create_text(38,y,text=self.pitch_name(p),fill="#aab8ca",font=("Segoe UI",8))
                 c.create_line(78,y+4,w,y+4,fill="#273448")
         for b in range(33):
-            x=self.tick_x(b*BAR)
+            x=self.tick_x(b*BAR_TICKS)
             if x<w:
                 c.create_line(x,18,x,550,fill="#53647b" if b%4==0 else "#29374a",width=2 if b%4==0 else 1)
                 c.create_text(x+4,10,text=str(b+1),anchor="w",fill="#d8e2ef")
