@@ -26,13 +26,15 @@ try:
 except ImportError:
     mido = None
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 PPQ = 480
 BAR_TICKS = PPQ * 4
 TRACKS = ["Drum", "Percussion", "Bass", "Acc1 Guitar", "Acc2 Strings",
-          "Acc3 Organ", "Acc4 Pad", "Acc5 Other", "Keyboard"]
+          "Acc3 Organ", "Acc4 Pad", "Acc5 Other", "Keyboard",
+          "Track 10", "Track 11", "Track 12", "Track 13", "Track 14", "Track 15", "Track 16"]
 COLORS = ["#ff5b62", "#f2a33a", "#42d878", "#3988ff", "#b05cff",
-          "#20c8d8", "#8de34c", "#d6b53b", "#e5e8ef"]
+          "#20c8d8", "#8de34c", "#d6b53b", "#e5e8ef", "#f078c8",
+          "#9bceff", "#ff986b", "#8ad5b5", "#c5a4ff", "#d5d86a", "#f2f2f2"]
 
 class Note:
     def __init__(self, track, channel, pitch, velocity, start, length):
@@ -67,13 +69,35 @@ class KorgStudio(tk.Tk):
         self.tempo = tk.IntVar(value=120)
         self.time_signature = tk.StringVar(value="4/4")
         self._drag = None
+        self.selected_notes = set()
+        self.zoom_x = 1.0
+        self.zoom_y = 1.0
+        self.playing = False
+        self.paused = False
+        self.play_tick = 0
+        self.play_after_id = None
+        self.play_port = None
+        self.recording = False
+        self.record_input = None
+        self.record_active = {}
         self.sty_path = None
         self.sty_data = b""
+        self._show_splash()
         self._build_ui()
         self.draw_roll()
         self.refresh_markers()
         self.refresh_style_elements()
         self.refresh_midi_ports()
+
+    def _show_splash(self):
+        splash = tk.Toplevel(self)
+        splash.overrideredirect(True); splash.configure(bg="#101722")
+        splash.geometry("520x230+450+280")
+        tk.Label(splash, text="KORG", bg="#101722", fg="#e8edf5", font=("Segoe UI", 34, "bold")).pack(pady=(34,0))
+        tk.Label(splash, text="PA MIDI STUDIO", bg="#101722", fg="#59b9ff", font=("Segoe UI", 20, "bold")).pack()
+        tk.Label(splash, text=f"PROFESSIONAL MIDI WORKSPACE  •  v{APP_VERSION}", bg="#101722", fg="#aab8ca", font=("Segoe UI", 9)).pack(pady=12)
+        bar=ttk.Progressbar(splash, mode="indeterminate", length=300); bar.pack(pady=8); bar.start(12)
+        self.after(850, splash.destroy)
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -130,27 +154,163 @@ class KorgStudio(tk.Tk):
                  anchor="w", padx=12, pady=7).pack(fill="x")
 
     def _build_song_tab(self):
-        row = ttk.Frame(self.song_tab); row.pack(fill="x", pady=(0,6))
+        row = ttk.Frame(self.song_tab); row.pack(fill="x", pady=(0,5))
         ttk.Label(row, text="Track").pack(side="left")
-        self.track_combo = ttk.Combobox(row, state="readonly", width=18, values=TRACKS)
+        self.track_combo = ttk.Combobox(row, state="readonly", width=17, values=TRACKS)
         self.track_combo.current(0); self.track_combo.pack(side="left", padx=5)
         self.track_combo.bind("<<ComboboxSelected>>", self.on_track_change)
-        ttk.Label(row, text="Snap").pack(side="left", padx=(14,4))
-        self.snap_combo = ttk.Combobox(row, state="readonly", width=8,
-                                       values=["1/4","1/8","1/16","1/32"])
+        ttk.Label(row, text="Snap").pack(side="left", padx=(8,3))
+        self.snap_combo = ttk.Combobox(row, state="readonly", width=6, values=["1/4","1/8","1/16","1/32"])
         self.snap_combo.current(2); self.snap_combo.pack(side="left")
         self.snap_combo.bind("<<ComboboxSelected>>", self.on_snap_change)
-        ttk.Button(row, text="Quantize Track", command=self.quantize_track).pack(side="left", padx=10)
-        ttk.Label(row, text="Click empty grid: add • drag note: move • drag right edge: resize • right-click: delete",
-                  foreground="#9eb1cc").pack(side="left", padx=12)
-        self.roll = tk.Canvas(self.song_tab, bg="#111722", highlightthickness=0)
-        self.roll.pack(fill="both", expand=True)
-        self.roll.bind("<Button-1>", self.roll_click)
-        self.roll.bind("<B1-Motion>", self.roll_drag)
-        self.roll.bind("<ButtonRelease-1>", lambda e: self.finish_drag())
-        self.roll.bind("<Button-3>", self.roll_delete)
-        self.roll.bind("<Configure>", lambda e: self.draw_roll())
+        ttk.Button(row, text="Quantize", command=self.quantize_track).pack(side="left", padx=5)
+        ttk.Button(row, text="Glue", command=self.glue_notes).pack(side="left", padx=3)
+        ttk.Button(row, text="Block Select", command=lambda:self.set_tool("select")).pack(side="left", padx=3)
+        ttk.Button(row, text="Draw", command=lambda:self.set_tool("draw")).pack(side="left", padx=3)
+        ttk.Button(row, text="−", width=3, command=lambda:self.change_zoom(0.8)).pack(side="left", padx=(10,1))
+        ttk.Button(row, text="+", width=3, command=lambda:self.change_zoom(1.25)).pack(side="left", padx=1)
+        self.note_label_mode=tk.StringVar(value="Note Name")
+        ttk.Combobox(row, textvariable=self.note_label_mode, state="readonly", width=11, values=["Note Name","Piano Keys"]).pack(side="left", padx=6)
+        self.note_label_mode.trace_add("write", lambda *_:self.draw_roll())
 
+        transport=ttk.Frame(self.song_tab); transport.pack(fill="x", pady=(0,5))
+        ttk.Button(transport,text="▶ Play",command=self.play).pack(side="left",padx=2)
+        ttk.Button(transport,text="Ⅱ Pause",command=self.pause).pack(side="left",padx=2)
+        ttk.Button(transport,text="■ Stop",command=self.stop).pack(side="left",padx=2)
+        ttk.Button(transport,text="● Record MIDI IN",command=self.toggle_record).pack(side="left",padx=2)
+        ttk.Label(transport,text="Velocity").pack(side="left",padx=(14,3))
+        self.velocity_var=tk.IntVar(value=100)
+        ttk.Spinbox(transport,from_=0,to=127,width=5,textvariable=self.velocity_var,command=self.apply_velocity).pack(side="left")
+        ttk.Button(transport,text="Apply",command=self.apply_velocity).pack(side="left",padx=3)
+        ttk.Label(transport,text="Sustain / Length").pack(side="left",padx=(10,3))
+        self.length_var=tk.IntVar(value=480)
+        ttk.Spinbox(transport,from_=30,to=19200,increment=30,width=7,textvariable=self.length_var,command=self.apply_length).pack(side="left")
+        ttk.Button(transport,text="Apply",command=self.apply_length).pack(side="left",padx=3)
+        self.tool_mode="draw"
+
+        body=ttk.Frame(self.song_tab); body.pack(fill="both",expand=True)
+        self.roll=tk.Canvas(body,bg="#111722",highlightthickness=0,scrollregion=(0,0,2200,900))
+        self.roll.grid(row=0,column=0,sticky="nsew")
+        self.vscroll=ttk.Scrollbar(body,orient="vertical",command=self.roll.yview); self.vscroll.grid(row=0,column=1,sticky="ns")
+        self.hscroll=ttk.Scrollbar(body,orient="horizontal",command=self.roll.xview); self.hscroll.grid(row=1,column=0,sticky="ew")
+        self.roll.configure(xscrollcommand=self.hscroll.set,yscrollcommand=self.vscroll.set)
+        body.rowconfigure(0,weight=1);body.columnconfigure(0,weight=1)
+        self.roll.bind("<Button-1>", self.roll_click)
+        self.roll.bind("<Double-Button-1>", self.roll_double_click)
+        self.roll.bind("<B1-Motion>", self.roll_drag)
+        self.roll.bind("<ButtonRelease-1>", lambda e:self.finish_drag())
+        self.roll.bind("<Button-3>", self.roll_delete)
+        self.roll.bind("<Configure>", lambda e:self.draw_roll())
+
+    def set_tool(self, mode):
+        self.tool_mode=mode; self.status.set(f"Piano Roll tool: {mode}")
+
+    def change_zoom(self, factor):
+        self.zoom_x=max(.4,min(3.0,self.zoom_x*factor));self.zoom_y=max(.6,min(2.0,self.zoom_y*factor))
+        self.draw_roll()
+
+    def apply_velocity(self):
+        for n in self.notes:
+            if n in self.selected_notes or (not self.selected_notes and n.track==self.current_track.get()):
+                n.velocity=max(0,min(127,int(self.velocity_var.get())))
+        self.draw_roll()
+
+    def apply_length(self):
+        for n in self.notes:
+            if n in self.selected_notes or (not self.selected_notes and n.track==self.current_track.get()):
+                n.length=max(1,int(self.length_var.get()))
+        self.draw_roll()
+
+    def glue_notes(self):
+        group=sorted([n for n in self.notes if n.track==self.current_track.get() and (not self.selected_notes or n in self.selected_notes)],key=lambda n:(n.pitch,n.start))
+        merged=[]
+        for n in group:
+            if merged and merged[-1].pitch==n.pitch and merged[-1].start+merged[-1].length>=n.start:
+                prev=merged[-1];prev.length=max(prev.start+prev.length,n.start+n.length)-prev.start
+                self.notes.remove(n)
+            else: merged.append(n)
+        self.selected_notes=set(merged);self.draw_roll();self.status.set("Adjacent/overlapping notes glued.")
+
+    def play(self):
+        if self.playing:return
+        if not self.notes:
+            self.status.set("No MIDI notes to play.");return
+        if not mido:
+            messagebox.showerror("MIDI Playback","Install mido and python-rtmidi to play through a MIDI output.");return
+        try:
+            if self.port_var.get(): self.play_port=mido.open_output(self.port_var.get())
+            else:
+                ports=mido.get_output_names()
+                if ports:self.play_port=mido.open_output(ports[0])
+                else:raise RuntimeError("No MIDI output port found. Connect the KORG keyboard first.")
+        except Exception as e:
+            messagebox.showerror("MIDI Playback",str(e));return
+        self.playing=True;self.paused=False
+        if self.play_tick==0:self.play_tick=min((n.start for n in self.notes),default=0)
+        self._play_step();self.status.set("MIDI playback running through selected MIDI OUT.")
+
+    def _play_step(self):
+        if not self.playing:return
+        if not self.paused:
+            bpm=max(30,min(300,int(self.tempo.get())))
+            old_tick=self.play_tick;new_tick=old_tick+max(1,int(PPQ*bpm/60/20))
+            try:
+                for n in self.notes:
+                    if n.track==self.current_track.get() and old_tick < n.start <= new_tick:
+                        self.play_port.send(mido.Message("note_on",channel=n.channel%16,note=n.pitch,velocity=max(1,n.velocity)))
+                    if n.track==self.current_track.get() and old_tick < n.start+n.length <= new_tick:
+                        self.play_port.send(mido.Message("note_off",channel=n.channel%16,note=n.pitch,velocity=0))
+            except Exception as e:
+                self.status.set(f"MIDI output error: {e}");self.stop();return
+            self.play_tick=new_tick
+            if self.play_tick>max(n.start+n.length for n in self.notes):
+                self.stop();return
+            self.draw_roll()
+        self.play_after_id=self.after(50,self._play_step)
+
+    def pause(self):
+        if self.playing:self.paused=not self.paused;self.status.set("Playback paused." if self.paused else "Playback resumed.")
+
+    def stop(self):
+        self.playing=False;self.paused=False;self.play_tick=0
+        if self.play_after_id:
+            try:self.after_cancel(self.play_after_id)
+            except Exception:pass
+            self.play_after_id=None
+        if self.play_port:
+            try:
+                for ch in range(16):self.play_port.send(mido.Message("control_change",channel=ch,control=123,value=0))
+                self.play_port.close()
+            except Exception:pass
+            self.play_port=None
+        self.draw_roll();self.status.set("Playback stopped.")
+
+    def toggle_record(self):
+        if self.recording:
+            self.recording=False
+            try:self.record_input.close()
+            except Exception:pass
+            self.record_input=None;self.status.set("MIDI IN recording stopped.");return
+        if not mido:
+            messagebox.showerror("MIDI IN","Install mido and python-rtmidi first.");return
+        try:
+            ports=mido.get_input_names()
+            if not ports:raise RuntimeError("No MIDI input device found. Connect KORG USB MIDI first.")
+            self.record_active={};self.recording=True
+            self.record_input=mido.open_input(ports[0],callback=self._record_message)
+            self.status.set(f"Recording MIDI IN from {ports[0]}")
+        except Exception as e:self.recording=False;messagebox.showerror("MIDI IN",str(e))
+
+    def _record_message(self,msg):
+        now=int(time.monotonic()*PPQ*max(30,int(self.tempo.get()))/60)
+        key=(getattr(msg,"channel",0),getattr(msg,"note",0))
+        if msg.type=="note_on" and msg.velocity>0:self.record_active[key]=(now,msg.velocity)
+        elif msg.type in ("note_off","note_on") and key in self.record_active:
+            st,v=self.record_active.pop(key);n=Note(self.current_track.get(),key[0],key[1],v,max(0,st),max(60,now-st))
+            self.after(0,lambda:self._append_recorded_note(n))
+
+    def _append_recorded_note(self,n):
+        self.notes.append(n);self.draw_roll()
     def _build_marker_tab(self):
         row = ttk.Frame(self.marker_tab); row.pack(fill="x", pady=8)
         self.marker_name = tk.StringVar(value="New Marker")
@@ -232,70 +392,84 @@ class KorgStudio(tk.Tk):
     def on_snap_change(self, _=None):
         self.snap.set({"1/4":480,"1/8":240,"1/16":120,"1/32":60}[self.snap_combo.get()])
 
-    def pitch_y(self,p): return 535-(p-36)*8
-    def tick_x(self,t): return 78+t/120*22
-    def x_tick(self,x): return max(0,int((x-78)/22*120))
+    def pitch_y(self,p): return int((535-(p-36)*8)*self.zoom_y)
+    def tick_x(self,t): return int(78+t/120*22*self.zoom_x)
+    def x_tick(self,x): return max(0,int((x-78)/(22*self.zoom_x)*120))
     def pitch_name(self,p): return ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][p%12]+str(p//12-1)
 
     def draw_roll(self):
         if not hasattr(self,"roll"): return
-        c=self.roll; c.delete("all")
-        w=max(c.winfo_width(),900); h=max(c.winfo_height(),580)
+        c=self.roll;c.delete("all")
+        w=max(2200,self.tick_x(32*BAR_TICKS)+200);h=max(900,self.pitch_y(24)+120)
+        c.configure(scrollregion=(0,0,w,h))
         c.create_rectangle(0,0,78,h,fill="#1b2533",outline="")
-        for p in range(36,85):
-            y=self.pitch_y(p)
-            if 18<=y<=550:
-                c.create_rectangle(0,y-4,w,y+4,fill="#182130" if p%12 in (1,3,6,8,10) else "#131c29",outline="")
-                c.create_text(38,y,text=self.pitch_name(p),fill="#aab8ca",font=("Segoe UI",8))
-                c.create_line(78,y+4,w,y+4,fill="#273448")
-        for b in range(33):
+        for p in range(24,109):
+            y=self.pitch_y(p);black=p%12 in (1,3,6,8,10)
+            if self.note_label_mode.get()=="Piano Keys":
+                c.create_rectangle(0,y-4,76,y+4,fill="#05080d" if black else "#e8edf5",outline="#526174")
+                c.create_text(38,y,text=self.pitch_name(p),fill="#fff" if black else "#182130",font=("Segoe UI",7))
+            else:c.create_text(38,y,text=self.pitch_name(p),fill="#aab8ca",font=("Segoe UI",8))
+            c.create_rectangle(78,y-4,w,y+4,fill="#182130" if black else "#131c29",outline="")
+            c.create_line(78,y+4,w,y+4,fill="#273448")
+        for b in range(65):
             x=self.tick_x(b*BAR_TICKS)
-            if x<w:
-                c.create_line(x,18,x,550,fill="#53647b" if b%4==0 else "#29374a",width=2 if b%4==0 else 1)
-                c.create_text(x+4,10,text=str(b+1),anchor="w",fill="#d8e2ef")
-        for beat in range(1,128):
-            x=self.tick_x(beat*PPQ)
-            if x<w: c.create_line(x,18,x,550,fill="#202d3e")
+            c.create_line(x,18,x,h,fill="#53647b" if b%4==0 else "#29374a",width=2 if b%4==0 else 1)
+            c.create_text(x+4,10,text=str(b+1),anchor="w",fill="#d8e2ef")
         for n in self.notes:
-            if n.track!=self.current_track.get(): continue
-            x1=self.tick_x(n.start); x2=max(x1+5,self.tick_x(n.start+n.length)); y=self.pitch_y(n.pitch)
-            c.create_rectangle(x1,y-5,x2,y+5,fill=COLORS[n.track%len(COLORS)],outline="#f3f6fb")
+            if n.track!=self.current_track.get():continue
+            x1=self.tick_x(n.start);x2=max(x1+5,self.tick_x(n.start+n.length));y=self.pitch_y(n.pitch)
+            color=COLORS[n.track%len(COLORS)];outline="#ffffff" if n in self.selected_notes else "#526174"
+            c.create_rectangle(x1,y-5,x2,y+5,fill=color,outline=outline,width=2 if n in self.selected_notes else 1)
             c.create_rectangle(x1,y+7,x1+max(2,n.velocity/127*18),y+10,fill="#58b8ff",outline="")
-        c.create_text(8,h-12,text="Pitch",fill="#9eb0c8",anchor="w")
+        if self.playing:
+            x=self.tick_x(self.play_tick);c.create_line(x,0,x,h,fill="#ff5252",width=2)
 
     def hit_note(self,x,y):
+        x=self.roll.canvasx(x);y=self.roll.canvasy(y)
         for n in reversed(self.notes):
             if n.track==self.current_track.get():
-                x1=self.tick_x(n.start); x2=self.tick_x(n.start+n.length); yy=self.pitch_y(n.pitch)
+                x1=self.tick_x(n.start);x2=self.tick_x(n.start+n.length);yy=self.pitch_y(n.pitch)
                 if x1-2<=x<=x2+3 and yy-8<=y<=yy+8:return n
         return None
 
     def roll_click(self,e):
-        n=self.hit_note(e.x,e.y)
+        x=self.roll.canvasx(e.x);y=self.roll.canvasy(e.y);n=self.hit_note(e.x,e.y)
+        if self.tool_mode=="select":
+            self._drag={"mode":"select","x":x,"y":y};self.selected_notes=set();return
         if n:
-            self._drag={"n":n,"mode":"resize" if abs(self.tick_x(n.start+n.length)-e.x)<10 else "move",
-                        "x":e.x,"y":e.y,"start":n.start,"length":n.length,"pitch":n.pitch}
-        else:
-            pitch=max(36,min(84,round((535-e.y)/8+36)))
-            q=max(1,self.snap.get()); start=max(0,round(self.x_tick(e.x)/q)*q)
-            n=Note(self.current_track.get(),self.current_track.get()%16,pitch,100,start,q)
-            self.notes.append(n)
-            self._drag={"n":n,"mode":"new","x":e.x,"y":e.y,"start":start,"length":q,"pitch":pitch}
-            self.draw_roll()
+            self.selected_notes={n};self.velocity_var.set(n.velocity);self.length_var.set(n.length)
+            self._drag={"n":n,"mode":"resize" if abs(self.tick_x(n.start+n.length)-x)<10 else "move","x":x,"y":y,"start":n.start,"length":n.length,"pitch":n.pitch}
+        else:self._drag=None
+
+    def roll_double_click(self,e):
+        if self.tool_mode!="draw":return
+        x=self.roll.canvasx(e.x);y=self.roll.canvasy(e.y)
+        if x<78:return
+        pitch=max(24,min(108,round((535*self.zoom_y-y)/(8*self.zoom_y)+36)))
+        q=max(1,self.snap.get());start=max(0,round(self.x_tick(x)/q)*q)
+        n=Note(self.current_track.get(),self.current_track.get()%16,pitch,max(0,min(127,int(self.velocity_var.get()))),start,max(q,int(self.length_var.get()) if self.length_var.get()>0 else q))
+        self.notes.append(n);self.selected_notes={n};self.draw_roll()
 
     def roll_drag(self,e):
         if not self._drag:return
-        d=self._drag;n=d["n"];dx=self.x_tick(e.x)-self.x_tick(d["x"]);q=max(1,self.snap.get())
+        d=self._drag
+        if d["mode"]=="select":
+            x=self.roll.canvasx(e.x);y=self.roll.canvasy(e.y);x1,x2=sorted((d["x"],x));y1,y2=sorted((d["y"],y))
+            self.selected_notes={n for n in self.notes if n.track==self.current_track.get() and x1<=self.tick_x(n.start)<=x2 and y1<=self.pitch_y(n.pitch)<=y2}
+            self.draw_roll();self.roll.delete("selection");self.roll.create_rectangle(d["x"],d["y"],x,y,outline="#58b8ff",dash=(3,2),tags="selection");return
+        n=d["n"];x=self.roll.canvasx(e.x);y=self.roll.canvasy(e.y);dx=self.x_tick(x)-self.x_tick(d["x"]);q=max(1,self.snap.get())
         if d["mode"]=="resize":n.length=max(q,round((d["length"]+dx)/q)*q)
         else:
             n.start=max(0,round((d["start"]+dx)/q)*q)
-            n.pitch=max(36,min(84,d["pitch"]-round((e.y-d["y"])/8)))
+            n.pitch=max(24,min(108,d["pitch"]-round((y-d["y"])/(8*self.zoom_y))))
         self.draw_roll()
 
-    def finish_drag(self): self._drag=None; self.draw_roll()
+    def finish_drag(self):
+        self._drag=None;self.draw_roll()
+
     def roll_delete(self,e):
         n=self.hit_note(e.x,e.y)
-        if n in self.notes:self.notes.remove(n);self.draw_roll()
+        if n in self.notes:self.notes.remove(n);self.selected_notes.discard(n);self.draw_roll()
 
     def quantize_track(self):
         q=max(1,self.snap.get())
